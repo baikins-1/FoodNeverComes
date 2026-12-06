@@ -34,6 +34,7 @@ class State:
     selected_cuisine: str = "All"
     selected_food_id: int = 0
     message: str = ""
+    last_order: str = ""
 
 
 # FOOD MENU used chat...
@@ -249,10 +250,16 @@ def create_foods():
 
 
 SITE_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
+
 body {
     background-color: #FCE8EF;
     color: #54283A;
-    font-family: Arial, sans-serif;
+    font-family: 'Poppins', sans-serif;
+}
+
+button, input {
+    font-family: 'Poppins', sans-serif;
 }
 
 button {
@@ -339,7 +346,8 @@ def navigation():
     return Div(
         Button("Home", "index"),
         Button("View Cart", "view_cart"),
-        style="display:flex; gap:12px; margin-bottom:25px;"
+        Button("Clear Cart", "clear_cart"),
+        style="display:flex; gap:12px; margin-bottom:25px; flex-wrap:wrap;"
     )
 
 
@@ -529,6 +537,8 @@ def food_popup(state, food):
 
             Header("$" + str(food.price), size=2),
 
+            Paragraph("Quantity"),
+            TextBox("quantity", 1, kind="number", min="1", max="20"),
             Button(
                 "Add to Cart",
                 "add_to_cart",
@@ -564,6 +574,11 @@ def index(state: State,
         Paragraph(
             "Your favorite food, all in one place."
         ),
+
+        Header("Search for Food", size=2),
+        Paragraph("Enter a food name, cuisine, or category."),
+        TextBox("search_term", placeholder="Try pizza, Mexican, or desserts"),
+        Button("Search", "search_food"),
 
         Header("Explore Food", size=2),
 
@@ -626,18 +641,23 @@ def index(state: State,
 
 
 @route
-def add_to_cart(state: State, food_id: int):
+def add_to_cart(state: State, food_id: int, quantity: int = 1):
+
+    if quantity < 1:
+        quantity = 1
+    if quantity > 20:
+        quantity = 20
 
     found = False
 
     for item in state.cart:
         if item.food_id == food_id:
-            item.quantity += 1
+            item.quantity += quantity
             found = True
             break
 
     if not found:
-        state.cart.append(CartItem(food_id, 1))
+        state.cart.append(CartItem(food_id, quantity))
 
     state.message = "Added to your cart!"
 
@@ -686,6 +706,11 @@ def view_cart(state: State):
                             + format(food.price * item.quantity, ".2f")
                         ),
                         Button(
+                            "Change Quantity",
+                            "edit_quantity",
+                            [Argument("food_id", food.id)]
+                        ),
+                        Button(
                             "Remove",
                             "remove_from_cart",
                             [Argument("food_id", food.id)]
@@ -708,6 +733,7 @@ def view_cart(state: State):
 
         content.append(Button("Checkout", "checkout"))
         content.append(Button("Continue Shopping", "index"))
+        content.append(Button("Clear Entire Cart", "clear_cart"))
 
     return make_page(state, content)
 
@@ -768,15 +794,159 @@ def checkout(state: State):
 
         content.append(
             Paragraph(
-                "No payment will be collected and no food will be delivered."
+                "No payment will be collected"
             )
         )
 
+        content.append(Paragraph("Enter your name to place this order."))
+        content.append(TextBox("customer_name", placeholder="Your name"))
+        content.append(Button("Place Order", "confirm_order"))
         content.append(Button("Back to Cart", "view_cart"))
         content.append(Button("Back to Home", "index"))
 
     return make_page(state, content)
 
+
+
+# SEARCH RESULTS PAGE
+
+
+@route
+def search_food(state: State, search_term: str):
+    term = search_term.strip().lower()
+    content = [
+        navigation(),
+        Header("Search Results", size=1),
+        Paragraph("Search results for: " + search_term)
+    ]
+
+    matches = []
+    for food in state.foods:
+        if (term in food.name.lower()
+                or term in food.cuisine.lower()
+                or term in food.meal_type.lower()):
+            matches.append(food)
+
+    if len(matches) == 0:
+        content.append(Paragraph("No matching food was found. Try another search."))
+    else:
+        cards = []
+        for food in matches:
+            cards.append(food_card(food, state))
+        content.append(Div(
+            *cards,
+            style="display:flex; flex-wrap:wrap; gap:18px;"
+        ))
+
+    content.append(TextBox("search_term", search_term))
+    content.append(Button("Search Again", "search_food"))
+    content.append(Button("Back to Menu", "index"))
+    return make_page(state, content)
+
+
+# EDIT QUANTITY PAGE
+
+
+@route
+def edit_quantity(state: State, food_id: int):
+    food = find_food(state, food_id)
+    if food is None:
+        return view_cart(state)
+
+    current_quantity = 1
+    for item in state.cart:
+        if item.food_id == food_id:
+            current_quantity = item.quantity
+
+    return make_page(state, [
+        navigation(),
+        Header("Change Quantity", size=1),
+        Paragraph("How many " + food.name + " would you like?"),
+        TextBox("quantity", current_quantity, kind="number"),
+        Button("Update Quantity", "update_quantity", [Argument("food_id", food_id)]),
+        Button("Back to Cart", "view_cart")
+    ])
+
+
+# UPDATE QUANTITY ROUTE
+
+
+@route
+def update_quantity(state: State, food_id: int, quantity: int):
+    if quantity <= 0:
+        new_cart = []
+        for item in state.cart:
+            if item.food_id != food_id:
+                new_cart.append(item)
+        state.cart = new_cart
+    else:
+        if quantity > 20:
+            quantity = 20
+        for item in state.cart:
+            if item.food_id == food_id:
+                item.quantity = quantity
+
+    return view_cart(state)
+
+
+# CLEAR CART ROUTE
+
+
+@route
+def clear_cart(state: State):
+    state.cart = []
+    state.message = "Your cart has been cleared."
+    return make_page(state, [
+        navigation(),
+        Header("Cart Cleared", size=1),
+        Paragraph(state.message),
+        Button("Continue Shopping", "index")
+    ])
+
+
+# ORDER CONFIRMATION PAGE
+
+
+@route
+def confirm_order(state: State, customer_name: str):
+    name = customer_name.strip()
+    if len(state.cart) == 0:
+        return make_page(state, [
+            navigation(),
+            Header("Your Cart Is Empty", size=1),
+            Button("Browse Food", "index")
+        ])
+
+    if name == "":
+        return make_page(state, [
+            navigation(),
+            Header("Please Enter Your Name", size=1),
+            Paragraph("Your name is needed for this order."),
+            Button("Return to Checkout", "checkout")
+        ])
+
+    order_lines = []
+    for item in state.cart:
+        food = find_food(state, item.food_id)
+        if food:
+            order_lines.append(
+                food.name + " x " + str(item.quantity)
+                + " ($" + format(food.price * item.quantity, ".2f") + ")"
+            )
+
+    state.last_order = "\n".join(order_lines)
+    order_total = format(cart_total(state), ".2f")
+    state.cart = []
+
+    return make_page(state, [
+        navigation(),
+        Header("Order Confirmation", size=1),
+        Paragraph("Thank you, " + name + "! Your order is complete."),
+        Header("Your Order", size=2),
+        Paragraph(state.last_order),
+        Header("Total: $" + order_total, size=2),
+        Button("Return to Food Menu", "index")
+    ])
 
 
 # START WEBSITE
